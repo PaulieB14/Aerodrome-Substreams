@@ -1,9 +1,10 @@
 specVersion: v0.1.0
 package:
-  name: "aero_elysium"
+  name: "aerodrome_substreams_elysium"
   version: v0.1.0
   description: |
-    Aero DEX on Elysium: swaps, pools, liquidity and volume for the v2 AMM and Slipstream.
+    Aero DEX on Elysium (Kinetiq's Hyperliquid L2): swaps, pools, liquidity and volume
+    for the v2 AMM and Slipstream.
 
     The Elysium build of the Aerodrome-Substreams package. Elysium (chain 99901) runs
     Aero, the merged Aerodrome + Velodrome protocol, so v2 pools come from the shared
@@ -43,9 +44,17 @@ modules:
   # the Approve/Unapprove events this module decodes, so it yields nothing here.
   # The trusted factories are seeded through the map_pools params instead (see
   # `params:` below); a factory added later needs a new package version.
+  # The block filter is the Base FactoryRegistry, which has no code on Elysium,
+  # so this map never runs and backfill does not scan every 100 ms block for a
+  # no-op. (Filtering to the Elysium registry would still wake the module on
+  # TargetFactoryRegistered blocks that this decoder does not read.)
   - name: map_factories
     kind: map
     initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_addr:0x5C3F18F06CC09Ca1910767A34A20F771039E37C0"
     inputs:
       - source: sf.ethereum.type.v2.Block
     output:

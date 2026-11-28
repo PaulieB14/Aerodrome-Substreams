@@ -83,8 +83,10 @@ Elysium**; the Robinhood files carry the same pool factory addresses used here.
   `LeafVoter` that emits a different event set (`GaugeRegistered`, `GaugesAllocated`, ...).
   Supporting it is a follow-up. The filter is the Base Voter, so the module never runs.
 * **Factory auto-discovery** (`map_factories`): the Elysium registry does not emit
-  `Approve`/`Unapprove`, so the module is empty. A factory approved later needs a new
-  package version (or decoding `TargetFactoryRegistered`, a follow-up).
+  `Approve`/`Unapprove`, so the module is empty. Its block filter is the Base
+  FactoryRegistry, which has no code on Elysium, so the map never runs and does not
+  scan every 100 ms block. A factory approved later needs a new package version
+  (or decoding `TargetFactoryRegistered`, a follow-up).
 
 The sink schema has no chain column, so use one database per chain.
 
