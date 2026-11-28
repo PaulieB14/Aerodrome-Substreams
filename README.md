@@ -1,9 +1,17 @@
-# Aerodrome Finance Substreams
+# Aerodrome / Aero DEX Substreams
 
 [![Substreams](https://img.shields.io/badge/Substreams-v1.0.0-blue)](https://substreams.dev)
-[![Base](https://img.shields.io/badge/Network-Base-blue)](https://base.org)
-[![Aerodrome](https://img.shields.io/badge/DEX-Aerodrome-purple)](https://aerodrome.finance)
+[![DEX](https://img.shields.io/badge/DEX-Aerodrome%20%2F%20Aero-purple)](https://aero.xyz)
 [![SQL Sink](https://img.shields.io/badge/Sink-PostgreSQL%20%7C%20ClickHouse-green)](https://docs.substreams.dev)
+
+DEX Substreams for **Aerodrome on Base** and **Aero on Elysium** (Kinetiq's Hyperliquid L2, chain 99901). One repo, two manifests, one wasm.
+
+| Package | Network | Manifest | What it indexes |
+|---|---|---|---|
+| [`aerodrome-substreams@v1.0.0`](https://substreams.dev/packages/aerodrome-substreams/v1.0.0) | Base | `substreams.yaml` | v2 AMM, Slipstream, Coinbase B20 tokenized stocks, Voter gauges |
+| [`aerodrome-substreams-elysium@v0.1.0`](https://substreams.dev/packages/aerodrome-substreams-elysium/v0.1.0) | Elysium | `substreams.elysium.yaml` | Aero v2 AMM and Slipstream. See [docs/ELYSIUM.md](docs/ELYSIUM.md) |
+
+## Base
 
 Substreams for Aerodrome Finance on Base, covering **both** Aerodrome venues and the
 **Coinbase tokenized stocks** that launched on it.
@@ -209,6 +217,16 @@ exception.
 The registry starts at the v2 `PoolFactory` deployment, so it is complete. **Raising
 `initialBlock` above that trades completeness for backfill speed** — pools created before the
 new start are unknown, and their events are skipped.
+
+## Elysium
+
+The same package builds for Elysium (Aero, chain 99901) from `substreams.elysium.yaml`; the Base
+build is unchanged. See [docs/ELYSIUM.md](docs/ELYSIUM.md) for the verified addresses, start
+blocks, test results, and what is inactive there (Coinbase tokenized stocks and Voter gauges).
+
+```bash
+substreams run aerodrome-substreams-elysium@v0.1.0 db_out -e mainnet.elysium.streamingfast.io:443 -s 1945551
+```
 
 ## Contract addresses (Base)
 

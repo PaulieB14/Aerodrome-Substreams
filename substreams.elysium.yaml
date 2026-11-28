@@ -1,0 +1,301 @@
+specVersion: v0.1.0
+package:
+  name: "aerodrome_substreams_elysium"
+  version: v0.1.0
+  description: |
+    Aero DEX on Elysium (Kinetiq's Hyperliquid L2): swaps, pools, liquidity and volume
+    for the v2 AMM and Slipstream.
+
+    The Elysium build of the Aerodrome-Substreams package. Elysium (chain 99901) runs
+    Aero, the merged Aerodrome + Velodrome protocol, so v2 pools come from the shared
+    stable and volatile pool factories and Slipstream pools from the Elysium CLFactory.
+    Pools are discovered from factory PoolCreated events; every swap, mint, burn, sync
+    and Slipstream event is gated on that pool registry.
+
+    The Base-only features (Coinbase B20 tokenized stocks, Voter gauge/vote events) are
+    wired but inactive on Elysium and their tables stay empty.
+  url: "https://github.com/PaulieB14/Aerodrome-Substreams"
+  image: ./aerodrome.jpg
+
+imports:
+  eth: https://github.com/streamingfast/substreams-ethereum/releases/download/v0.10.6/substreams-ethereum-v0.10.6.spkg
+  database: https://github.com/streamingfast/substreams-sink-database-changes/releases/download/v5.0.0/substreams-sink-database-changes-v5.0.0.spkg
+  ethcommon: https://spkg.io/streamingfast/ethereum-common-v0.3.0.spkg
+
+protobuf:
+  files:
+    - aerodrome.proto
+  importPaths:
+    - ./proto
+  excludePaths:
+    - sf/substreams
+    - google
+
+binaries:
+  default:
+    type: wasm/rust-v1
+    file: ./target/wasm32-unknown-unknown/release/aerodrome_substreams.wasm
+
+network: elysium
+
+modules:
+  # --- Factory discovery ----------------------------------------------------
+  # Elysium runs Aero, whose FactoryRegistry (0xdd1705e2...2239) no longer emits
+  # the Approve/Unapprove events this module decodes, so it yields nothing here.
+  # The trusted factories are seeded through the map_pools params instead (see
+  # `params:` below); a factory added later needs a new package version.
+  # The block filter is the Base FactoryRegistry, which has no code on Elysium,
+  # so this map never runs and backfill does not scan every 100 ms block for a
+  # no-op. (Filtering to the Elysium registry would still wake the module on
+  # TargetFactoryRegistered blocks that this decoder does not read.)
+  - name: map_factories
+    kind: map
+    initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_addr:0x5C3F18F06CC09Ca1910767A34A20F771039E37C0"
+    inputs:
+      - source: sf.ethereum.type.v2.Block
+    output:
+      type: proto:aerodrome.Factories
+
+  - name: store_factories
+    kind: store
+    updatePolicy: set
+    valueType: int64
+    initialBlock: 1945551
+    inputs:
+      - map: map_factories
+
+  # --- Pool discovery -------------------------------------------------------
+  # Decodes PoolCreated from every trusted factory. initialBlock 1,945,551 is the
+  # block the Aero VolatilePoolFactory was deployed at, the earliest block at which
+  # any v2 pool can exist (the StablePoolFactory follows at 1,945,557 and the
+  # Slipstream CLFactory at 1,947,859). The two topics are the Slipstream
+  # PoolCreated and Aero's v2 PoolCreated(token0, token1, pool, uint256).
+  - name: map_pools
+    kind: map
+    initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_sig:0xebbbe9dc3a19d2f959ac76ac0372b4983cdfb945f5d6aef4873c36fabb2ba8aa || evt_sig:0xab0d57f0df537bb25e80245ef7748fa62353808c54d6e528a9dd20887aed9ac2"
+    inputs:
+      - params: string
+      - source: sf.ethereum.type.v2.Block
+      - store: store_factories
+      - store: store_stock_registry
+    output:
+      type: proto:aerodrome.Pools
+
+  # Pool registry: address -> tokens, venue, tokenized-stock flag.
+  - name: store_pools
+    kind: store
+    updatePolicy: set
+    valueType: proto:aerodrome.Pool
+    initialBlock: 1945551
+    inputs:
+      - map: map_pools
+
+  # --- Aerodrome v2 ---------------------------------------------------------
+  - name: map_swaps
+    kind: map
+    initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_sig:0xb3e2773606abfd36b5bd91394b3a54d1398336c65005baf7bf7a05efeffaf75b"
+    inputs:
+      - source: sf.ethereum.type.v2.Block
+      - store: store_pools
+    output:
+      type: proto:aerodrome.SwapEvents
+
+  - name: map_liquidity
+    kind: map
+    initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_sig:0x2f00e3cdd69a77be7ed215ec7b2a36784dd158f921fca79ac29deffa353fe6ee || evt_sig:0x5d624aa9c148153ab3446c1b154f660ee7701e549fe9b62dab7171b1c80e6fa2"
+    inputs:
+      - source: sf.ethereum.type.v2.Block
+      - store: store_pools
+    output:
+      type: proto:aerodrome.LiquidityEvents
+
+  - name: map_syncs
+    kind: map
+    initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_sig:0xcf2aa50876cdfbb541206f89af0ee78d44a2abf8d328e37fa4917f982149848a"
+    inputs:
+      - source: sf.ethereum.type.v2.Block
+      - store: store_pools
+    output:
+      type: proto:aerodrome.SyncEvents
+
+  # --- Slipstream concentrated liquidity (tokenized stocks live here) -------
+  - name: map_cl_swaps
+    kind: map
+    initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_sig:0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67"
+    inputs:
+      - source: sf.ethereum.type.v2.Block
+      - store: store_pools
+    output:
+      type: proto:aerodrome.ClSwaps
+
+  - name: map_cl_liquidity
+    kind: map
+    initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_sig:0x7a53080ba414158be7ec69b987b5fb7d07dee101fe85488f0853ae16239d0bde || evt_sig:0x0c396cd989a39f4459b5fa1aed6a9a8dcdbc45908acfd67e028cd568da98982c || evt_sig:0x70935338e69775456a85ddef226c395fb668b63fa0115f5f20610b388e6ca9c0"
+    inputs:
+      - source: sf.ethereum.type.v2.Block
+      - store: store_pools
+    output:
+      type: proto:aerodrome.ClLiquidityEvents
+
+  # --- Base B20 tokens: INACTIVE on Elysium ---------------------------------
+  # B20 is Coinbase's token standard and exists only on Base. The block filter is
+  # the Base-only Coinbase token factory (0x4ba3...534d), which never emits on
+  # Elysium, so this module never runs and the stock tables stay empty. It is kept
+  # (rather than removed) because db_out and map_pools take its output.
+  - name: map_b20_events
+    kind: map
+    initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_addr:0x4ba3e29e254f25e94e61c4c9d67b37027331534d"
+    inputs:
+      - source: sf.ethereum.type.v2.Block
+    output:
+      type: proto:aerodrome.B20Events
+
+  # --- Aggregation stores ---------------------------------------------------
+  - name: store_swap_volumes
+    kind: store
+    updatePolicy: add
+    valueType: bigint
+    initialBlock: 1945551
+    inputs:
+      - map: map_swaps
+
+  - name: store_unique_traders
+    kind: store
+    updatePolicy: set_if_not_exists
+    valueType: string
+    initialBlock: 1945551
+    inputs:
+      - map: map_swaps
+
+  - name: store_pool_stats
+    kind: store
+    updatePolicy: add
+    valueType: bigint
+    initialBlock: 1945551
+    inputs:
+      - map: map_swaps
+
+  # Slipstream volume, with per-tokenized-stock totals.
+  - name: store_cl_volumes
+    kind: store
+    updatePolicy: add
+    valueType: bigint
+    initialBlock: 1945551
+    inputs:
+      - map: map_cl_swaps
+
+  # --- SQL sink -------------------------------------------------------------
+  # v1.0.0: tokenized-stock registry (auto-detected Coinbase listings, renames)
+  # and the B20 UI-multiplier timeline. Keys documented in src/stocks.rs.
+  - name: store_stock_registry
+    kind: store
+    initialBlock: 1945551
+    updatePolicy: set
+    valueType: string
+    inputs:
+      - map: map_b20_events
+
+  - name: map_stock_swaps
+    kind: map
+    initialBlock: 1945551
+    inputs:
+      - params: string
+      - map: map_swaps
+      - map: map_cl_swaps
+      - store: store_pools
+      - store: store_stock_registry
+    output:
+      type: proto:aerodrome.StockSwaps
+
+  - name: store_stock_daily_volume
+    kind: store
+    initialBlock: 1945551
+    updatePolicy: add
+    valueType: bigdecimal
+    inputs:
+      - map: map_stock_swaps
+
+  # Gauge/vote events: INACTIVE on Elysium. They come from Aerodrome's Base Voter
+  # (0x16613524...80a5), which does not exist on Elysium; Elysium is a leaf chain
+  # whose LeafVoter (0x382409fa...4078) has a different event set. The filter is the
+  # Base Voter, which never emits here, so the module never runs and the gauge
+  # tables stay empty.
+  - name: map_gauge_events
+    kind: map
+    initialBlock: 1945551
+    blockFilter:
+      module: ethcommon:index_events
+      query:
+        string: "evt_addr:0x16613524e02ad97edfef371bc883f2f5d6c480a5"
+    inputs:
+      - source: sf.ethereum.type.v2.Block
+    output:
+      type: proto:aerodrome.GaugeEvents
+
+  - name: db_out
+    kind: map
+    initialBlock: 1945551
+    inputs:
+      - map: map_pools
+      - map: map_swaps
+      - map: map_cl_swaps
+      - map: map_cl_liquidity
+      - map: map_b20_events
+      - map: map_stock_swaps
+      - store: store_stock_daily_volume
+        mode: deltas
+      - store: store_stock_registry
+      - map: map_gauge_events
+    output:
+      type: proto:sf.substreams.sink.database.v1.DatabaseChanges
+
+params:
+  # Trusted pool factories, from https://app.aero.xyz/docs/security/ (Elysium):
+  #   factory=        Slipstream CLFactory (Elysium)
+  #   factory=        VolatilePoolFactory (all chains)
+  #   stable_factory= StablePoolFactory (all chains); its v2 pools are stable
+  # Aero's v2 PoolCreated has no `stable` flag, so the factory decides the venue.
+  map_pools: "factory=0xEfd7A089D3057F05189B05f74Ffcf30610c42891,factory=0x8E6a9FCd1d638CC760Ffba397605Fe3355dE76D2,stable_factory=0x78589E876edcEbdce72ee3436ab3c9AD3a7cEF2D"
+  # Base-only (Coinbase tokenized stocks); unused on Elysium.
+  map_stock_swaps: ""
+
+sink:
+  module: db_out
+  type: sf.substreams.sink.sql.v1.Service
+  config:
+    schema: "./schema.sql"
+    engine: postgres
+    postgraphile_frontend:
+      enabled: false

@@ -48,6 +48,7 @@ pub use stores::{
 
 use abi::cl_pool;
 use abi::pool::events::{Burn, Mint, Swap, Sync};
+use abi::pool_aero::events::Mint as AeroMint;
 use pb::aerodrome::{
     AerodromeLiquidity, AerodromeSwap, B20Events, ClLiquidity, ClLiquidityEvents, ClSwap, ClSwaps,
     LiquidityEvents, Pool, SwapEvents, SyncEvent, SyncEvents,
@@ -197,6 +198,30 @@ pub fn map_liquidity(
                     pool_address: pool_address.clone(),
                     sender: Hex(&mint.sender).to_string(),
                     recipient: String::new(),
+                    amount0: mint.amount0.to_string(),
+                    amount1: mint.amount1.to_string(),
+                    action: "mint".to_string(),
+                    timestamp,
+                    token0: pool.token0,
+                    token1: pool.token1,
+                    is_b20: pool.is_b20,
+                    b20_token: pool.b20_token,
+                });
+                continue;
+            }
+
+            // Aero (Elysium) v2 pools emit Mint with a recipient: a different topic0.
+            if let Some(mint) = AeroMint::match_and_decode(log) {
+                let Some(pool) = lookup_pool(&pool_store, &pool_address) else {
+                    continue;
+                };
+                events.push(AerodromeLiquidity {
+                    block_number: blk.number,
+                    transaction_hash: tx_hash.clone(),
+                    log_index: log.index as u64,
+                    pool_address: pool_address.clone(),
+                    sender: Hex(&mint.sender).to_string(),
+                    recipient: Hex(&mint.to).to_string(),
                     amount0: mint.amount0.to_string(),
                     amount1: mint.amount1.to_string(),
                     action: "mint".to_string(),

@@ -9,5 +9,7 @@ pub mod factory_registry;
 pub mod cl_pool;
 pub mod erc20;
 pub mod pool;
+pub mod pool_aero;
 pub mod pool_factory;
+pub mod pool_factory_aero;
 pub mod voter;
