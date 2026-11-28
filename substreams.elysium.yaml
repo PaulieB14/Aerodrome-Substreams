@@ -16,23 +16,6 @@ package:
     wired but inactive on Elysium and their tables stay empty.
   url: "https://github.com/PaulieB14/Aerodrome-Substreams"
   image: ./aerodrome.jpg
-  doc: |
-    Aero DEX on Elysium (Kinetiq's Hyperliquid L2, chain 99901): swaps, pools,
-    liquidity and volume for the v2 AMM and Slipstream.
-
-    This is the Elysium build of Aerodrome-Substreams. Elysium runs Aero, the
-    merged Aerodrome + Velodrome protocol. Pools are discovered from factory
-    PoolCreated events; every swap, mint, burn, sync and Slipstream event is
-    gated on that registry.
-
-    ```bash
-    substreams run aerodrome-substreams-elysium@v0.1.0 db_out \
-      -e mainnet.elysium.streamingfast.io:443 -s 1945551
-    ```
-
-    Coinbase B20 tokenized stocks and the Base Voter gauge modules are present
-    in the binary but inactive here (block-filtered to Base-only addresses).
-    Details, verified addresses and test results: docs/ELYSIUM.md in the repo.
 
 imports:
   eth: https://github.com/streamingfast/substreams-ethereum/releases/download/v0.10.6/substreams-ethereum-v0.10.6.spkg
