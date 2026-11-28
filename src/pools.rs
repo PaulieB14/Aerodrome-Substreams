@@ -6,7 +6,7 @@
 //! someone opens an Aerodrome pool for it, the pool shows up here on the block
 //! it is created, already flagged as a stock market.
 
-use crate::abi::{cl_factory, erc20, factory_registry, pool_factory};
+use crate::abi::{cl_factory, erc20, factory_registry, pool_factory, pool_factory_aero};
 use crate::b20;
 use crate::pb::aerodrome::{Factories, Factory, Pool, Pools};
 use substreams::store::StoreGetString;
@@ -96,6 +96,56 @@ pub const FACTORY_REGISTRY: [u8; 20] = [
 const SEED_FACTORIES: [[u8; 20]; 4] =
     [V2_POOL_FACTORY, CL_FACTORY_V1, CL_FACTORY_V2, CL_FACTORY_V3];
 
+/// Per-chain factory configuration, read from the `map_pools` params string.
+///
+/// The params string is shared with the extra-stock list (`0xaddr:TICKER,...`), so
+/// tokens are comma separated and only `key=value` tokens are read here:
+///
+/// * `factory=0x...` -- a pool factory trusted from genesis (repeatable).
+/// * `stable_factory=0x...` -- a trusted factory whose v2 pools are *stable*
+///   pools. Aero's `PoolCreated` no longer carries a `stable` flag (the
+///   volatile and stable pools come from two separate factories), so the venue
+///   is read from which factory emitted it.
+///
+/// With no `factory=` / `stable_factory=` token (the Base default, empty params)
+/// the built-in Base seed list below is used and behaviour is exactly the
+/// pre-Elysium behaviour.
+#[derive(Debug, Default, PartialEq)]
+pub struct ChainConfig {
+    seeds: Option<Vec<Vec<u8>>>,
+    stable_factories: Vec<Vec<u8>>,
+}
+
+fn parse_address(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim().trim_start_matches("0x").trim_start_matches("0X");
+    if s.len() != 40 {
+        return None;
+    }
+    hex::decode(s).ok()
+}
+
+pub fn parse_chain_config(params: &str) -> ChainConfig {
+    let mut cfg = ChainConfig::default();
+    for token in params.split(',') {
+        let Some((key, value)) = token.split_once('=') else {
+            continue; // an extra-stock token, handled by stocks::parse_extra
+        };
+        let Some(addr) = parse_address(value) else {
+            substreams::log::info!("ignoring malformed factory param: {}", token.trim());
+            continue;
+        };
+        match key.trim() {
+            "factory" => cfg.seeds.get_or_insert_with(Vec::new).push(addr),
+            "stable_factory" => {
+                cfg.seeds.get_or_insert_with(Vec::new).push(addr.clone());
+                cfg.stable_factories.push(addr);
+            }
+            _ => {}
+        }
+    }
+    cfg
+}
+
 fn factory_key(address: &[u8]) -> String {
     format!("factory:{}", Hex(address))
 }
@@ -152,8 +202,12 @@ pub fn store_factories(factories: Factories, store: StoreSetInt64) {
 ///
 /// The seed list covers every factory approved at build time; the store covers
 /// anything approved since, so a factory added after release still indexes.
-fn is_known_factory(address: &[u8], store: &StoreGetInt64) -> bool {
-    if SEED_FACTORIES.iter().any(|f| f == address) {
+fn is_known_factory(address: &[u8], store: &StoreGetInt64, cfg: &ChainConfig) -> bool {
+    let seeded = match &cfg.seeds {
+        Some(seeds) => seeds.iter().any(|f| f.as_slice() == address),
+        None => SEED_FACTORIES.iter().any(|f| f == address),
+    };
+    if seeded {
         return true;
     }
     store.get_last(factory_key(address)) == Some(1)
@@ -208,6 +262,7 @@ pub fn map_pools(
     stock_registry: StoreGetString,
 ) -> Result<Pools, substreams::errors::Error> {
     let extra = crate::stocks::parse_extra(&params);
+    let cfg = parse_chain_config(&params);
     let timestamp = blk.header.timestamp.seconds as u64;
 
     let mut pools: Vec<Pool> = Vec::new();
@@ -218,12 +273,20 @@ pub fn map_pools(
         for log in &receipt.receipt.logs {
             // Only an approved factory's PoolCreated is trusted, which keeps pools
             // from unrelated forks that reuse the same event out of the registry.
-            if !is_known_factory(&log.address, &factory_store) {
+            if !is_known_factory(&log.address, &factory_store, &cfg) {
                 continue;
             }
 
             if let Some(ev) = pool_factory::events::PoolCreated::match_and_decode(log) {
                 let pool_type = if ev.stable { "v2_stable" } else { "v2_volatile" };
+                pools.push(build(
+                    &ev.pool, &ev.token0, &ev.token1, pool_type, 0, &log.address, &blk, &tx_hash,
+                    timestamp,
+                ));
+            } else if let Some(ev) = pool_factory_aero::events::PoolCreated::match_and_decode(log) {
+                // Aero v2: no `stable` flag in the event; the factory decides.
+                let stable = cfg.stable_factories.iter().any(|f| f.as_slice() == log.address.as_slice());
+                let pool_type = if stable { "v2_stable" } else { "v2_volatile" };
                 pools.push(build(
                     &ev.pool, &ev.token0, &ev.token1, pool_type, 0, &log.address, &blk, &tx_hash,
                     timestamp,
@@ -266,4 +329,43 @@ pub fn map_pools(
         count,
         b20_count,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VOL: &str = "0x8E6a9FCd1d638CC760Ffba397605Fe3355dE76D2";
+    const STABLE: &str = "0x78589E876edcEbdce72ee3436ab3c9AD3a7cEF2D";
+    const CL: &str = "0xEfd7A089D3057F05189B05f74Ffcf30610c42891";
+
+    #[test]
+    fn empty_params_keep_the_base_seed_list() {
+        assert_eq!(parse_chain_config(""), ChainConfig::default());
+        assert!(parse_chain_config("").seeds.is_none());
+    }
+
+    #[test]
+    fn extra_stock_tokens_do_not_switch_off_the_base_seeds() {
+        let cfg = parse_chain_config("0x4200000000000000000000000000000000000006:NVDAc");
+        assert!(cfg.seeds.is_none());
+    }
+
+    #[test]
+    fn elysium_params_replace_the_seeds() {
+        let cfg = parse_chain_config(&format!(
+            "factory={VOL}, stable_factory={STABLE},factory={CL}"
+        ));
+        let seeds = cfg.seeds.expect("seeds");
+        assert_eq!(seeds.len(), 3);
+        assert_eq!(cfg.stable_factories.len(), 1);
+        assert_eq!(cfg.stable_factories[0], hex::decode(&STABLE[2..]).unwrap());
+        assert!(seeds.contains(&hex::decode(&CL[2..]).unwrap()));
+    }
+
+    #[test]
+    fn malformed_addresses_are_ignored() {
+        let cfg = parse_chain_config("factory=0x1234,stable_factory=nothex");
+        assert!(cfg.seeds.is_none());
+    }
 }

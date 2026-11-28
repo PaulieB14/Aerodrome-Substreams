@@ -210,6 +210,16 @@ The registry starts at the v2 `PoolFactory` deployment, so it is complete. **Rai
 `initialBlock` above that trades completeness for backfill speed** — pools created before the
 new start are unknown, and their events are skipped.
 
+## Elysium
+
+The same package builds for Elysium (Aero, chain 99901) from `substreams.elysium.yaml`; the Base
+build is unchanged. See [docs/ELYSIUM.md](docs/ELYSIUM.md) for the verified addresses, start
+blocks, test results, and what is inactive there (Coinbase tokenized stocks and Voter gauges).
+
+```bash
+substreams run substreams.elysium.yaml db_out -e mainnet.elysium.streamingfast.io:443 -s 1945551 -t +1000
+```
+
 ## Contract addresses (Base)
 
 Every address below was verified by calling it on Base.

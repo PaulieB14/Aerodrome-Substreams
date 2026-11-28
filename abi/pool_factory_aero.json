@@ -1,0 +1,29 @@
+[
+  {
+    "type": "event",
+    "name": "PoolCreated",
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "name": "token0",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "name": "token1",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "name": "pool",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "name": "poolCount",
+        "type": "uint256"
+      }
+    ]
+  }
+]
